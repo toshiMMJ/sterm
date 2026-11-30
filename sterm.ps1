@@ -127,6 +127,23 @@ function Invoke-NativeCapture([string]$FilePath, [string[]]$ArgumentList, [switc
     return $out
 }
 
+# Make a relative identity file path (ssh -i) absolute, based on the PowerShell location.
+# PowerShell's Set-Location does not change the .NET process directory, which ssh inherits,
+# so a relative path would otherwise be resolved against the directory PowerShell was started in.
+# Paths that ssh expands itself (~, %d and other % tokens) and rooted paths are left as they are.
+function Resolve-IdentityPath([string]$Path) {
+    try {
+        if ($Path.Length -eq 0 -or $Path[0] -eq [char]'~' -or $Path.Contains('%') -or
+            [System.IO.Path]::IsPathRooted($Path)) {
+            return $Path
+        }
+        if ((Get-Location).Provider.Name -ne 'FileSystem') { return $Path }
+        return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    } catch {
+        return $Path
+    }
+}
+
 function Find-Application([string]$Name) {
     $cmd = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue |
         Select-Object -First 1
@@ -287,10 +304,19 @@ while ($i -lt $argv.Count) {
             $c = $arg[$j]
             if ($c -ceq [char]'v') { $verboseCount++ }
             if ($SshOptsWithArg.IndexOf($c) -ge 0) {
-                # If no letters remain, the next argument is the option's value
-                if ($j + 1 -ge $arg.Length -and $i -lt $argv.Count) {
-                    $preArgs.Add($argv[$i])
-                    $i++
+                $isIdentity = ($c -ceq [char]'i')
+                if ($j + 1 -ge $arg.Length) {
+                    # No letters remain: the next argument is the option's value
+                    if ($i -lt $argv.Count) {
+                        $value = $argv[$i]
+                        if ($isIdentity) { $value = Resolve-IdentityPath $value }
+                        $preArgs.Add($value)
+                        $i++
+                    }
+                } elseif ($isIdentity) {
+                    # The value is attached, as in -ikey
+                    $preArgs[$preArgs.Count - 1] = $arg.Substring(0, $j + 1) +
+                        (Resolve-IdentityPath $arg.Substring($j + 1))
                 }
                 break
             }
