@@ -22,6 +22,11 @@ $Prog = [System.IO.Path]::GetFileNameWithoutExtension($MyInvocation.MyCommand.Na
 # Pattern treated as an instance ID (EC2: i-xxxx, hybrid managed instance: mi-xxxx)
 $InstanceIdPattern = '^m?i-[0-9a-f]{8,17}$'
 
+# Environment variables set only for child processes (aws), from --profile / --region.
+# A .ps1 runs inside the calling PowerShell session, so setting $env:... here would
+# leave the selected profile or region behind in that session after this script exits.
+$ChildEnv = @{}
+
 function Write-Stderr([string]$Text) {
     [Console]::Error.WriteLine($Text)
 }
@@ -117,7 +122,17 @@ function New-NativeStartInfo([string]$FilePath, [string[]]$ArgumentList) {
     $psi.UseShellExecute = $false
     $cwd = Get-NativeWorkingDirectory
     if ($cwd) { $psi.WorkingDirectory = $cwd }
+    # EnvironmentVariables starts as a copy of this process's environment
+    foreach ($name in $script:ChildEnv.Keys) {
+        $psi.EnvironmentVariables[$name] = $script:ChildEnv[$name]
+    }
     return $psi
+}
+
+# The value of an environment variable as child processes see it
+function Get-ChildEnvironmentVariable([string]$Name) {
+    if ($script:ChildEnv.ContainsKey($Name)) { return $script:ChildEnv[$Name] }
+    return [Environment]::GetEnvironmentVariable($Name)
 }
 
 # Run a native command in this console and exit with its exit code (like exec in bash)
@@ -192,8 +207,8 @@ function Resolve-Instance([string]$Name) {
     $running = @($instances | Where-Object { $_.State -eq 'running' })
 
     if ($instances.Count -eq 0) {
-        $region = $env:AWS_REGION
-        if (-not $region) { $region = $env:AWS_DEFAULT_REGION }
+        $region = Get-ChildEnvironmentVariable 'AWS_REGION'
+        if (-not $region) { $region = Get-ChildEnvironmentVariable 'AWS_DEFAULT_REGION' }
         if (-not $region) {
             $configured = Invoke-NativeCapture $script:AwsPath @('configure', 'get', 'region') -Quiet
             if ($configured) { $region = $configured.Trim() }
@@ -266,16 +281,16 @@ while ($i -lt $argv.Count) {
         exit 0
     } elseif ($arg -ceq '--profile') {
         if ($i -ge $argv.Count) { Exit-WithError '--profile requires a value' }
-        $env:AWS_PROFILE = $argv[$i]
+        $ChildEnv['AWS_PROFILE'] =$argv[$i]
         $i++
     } elseif ($arg -clike '--profile=*') {
-        $env:AWS_PROFILE = $arg.Substring($arg.IndexOf('=') + 1)
+        $ChildEnv['AWS_PROFILE'] =$arg.Substring($arg.IndexOf('=') + 1)
     } elseif ($arg -ceq '--region') {
         if ($i -ge $argv.Count) { Exit-WithError '--region requires a value' }
-        $env:AWS_REGION = $argv[$i]
+        $ChildEnv['AWS_REGION'] =$argv[$i]
         $i++
     } elseif ($arg -clike '--region=*') {
-        $env:AWS_REGION = $arg.Substring($arg.IndexOf('=') + 1)
+        $ChildEnv['AWS_REGION'] =$arg.Substring($arg.IndexOf('=') + 1)
     } elseif ($arg -ceq '--port') {
         if ($i -ge $argv.Count) { Exit-WithError '--port requires a value' }
         $remotePort = $argv[$i]
