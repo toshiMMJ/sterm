@@ -163,7 +163,6 @@ sproxy --local-port 2201 ubuntu@web-server
 - `scp -S sterm`, `sftp -S sterm` and `rsync -e sterm` do not work, because the Windows tools cannot run a PowerShell script in place of ssh.
   To copy files, keep `sproxy` running and use `scp -P 2222 ./file.txt ubuntu@127.0.0.1:/tmp/` from another terminal.
 - The ProxyCommand uses the full path of `aws.exe`, because Windows OpenSSH before 7.9 does not search PATH for it.
-- A relative path given to `-i` (`-i key`, `-ikey`) is converted to an absolute path based on the current PowerShell location before it is passed to ssh. PowerShell's `Set-Location` does not change the process directory that ssh inherits, so a relative path would otherwise be resolved from the directory PowerShell was started in. Paths starting with `~` or containing `%` (ssh expands these itself) and absolute paths are passed unchanged.
 - PowerShell parses the arguments first. Quote arguments containing characters it treats specially, such as `;`, `#`, `{ }` or `( )`, as you would when running ssh from PowerShell.
 
 ---
@@ -333,5 +332,4 @@ sproxy --local-port 2201 ubuntu@web-server
 - `scp -S sterm`・`sftp -S sterm`・`rsync -e sterm` は使えません。Windows のこれらのツールは、ssh の代わりに PowerShell スクリプトを起動できないためです。
   ファイルを転送するときは `sproxy` を起動したままにして、別の端末から `scp -P 2222 ./file.txt ubuntu@127.0.0.1:/tmp/` のように実行してください。
 - ProxyCommand には `aws.exe` のフルパスを使います。Windows の OpenSSH 7.9 より前は、ProxyCommand のコマンドを PATH から探さないためです。
-- `-i` に相対パスを指定した場合 (`-i key`、`-ikey`)、PowerShell の現在の場所を基準に絶対パスへ変換してから ssh に渡します。PowerShell の `Set-Location` は ssh が引き継ぐプロセスのカレントディレクトリを変えないため、変換しないと PowerShell を起動したディレクトリを基準に解決されてしまうためです。`~` で始まるパス、`%` を含むパス (ssh 自身が展開します)、絶対パスはそのまま渡します。
 - 引数は先に PowerShell が解釈します。`;`・`#`・`{ }`・`( )` など PowerShell が特別扱いする文字を含む引数は、PowerShell から ssh を実行するときと同じように引用符で囲んでください。

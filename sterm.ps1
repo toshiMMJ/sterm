@@ -94,12 +94,28 @@ function ConvertTo-NativeArgument([string]$Value) {
     return $sb.ToString()
 }
 
+# The current PowerShell filesystem location, to use as a child process's working directory.
+# Set-Location does not change the .NET process directory that child processes inherit,
+# so without this, ssh would resolve relative paths (-i, -F, -E, ...) against the directory
+# PowerShell was started in. PowerShell does the same when it runs a native command with &.
+function Get-NativeWorkingDirectory {
+    try {
+        $dir = (Get-Location -PSProvider FileSystem).ProviderPath
+        if ($dir -and [System.IO.Directory]::Exists($dir)) { return $dir }
+    } catch {
+        # No usable filesystem location: inherit the process directory
+    }
+    return $null
+}
+
 function New-NativeStartInfo([string]$FilePath, [string[]]$ArgumentList) {
     $quoted = foreach ($a in $ArgumentList) { ConvertTo-NativeArgument $a }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $FilePath
     $psi.Arguments = @($quoted) -join ' '
     $psi.UseShellExecute = $false
+    $cwd = Get-NativeWorkingDirectory
+    if ($cwd) { $psi.WorkingDirectory = $cwd }
     return $psi
 }
 
@@ -125,23 +141,6 @@ function Invoke-NativeCapture([string]$FilePath, [string[]]$ArgumentList, [switc
     if ($errTask) { [void]$errTask.Result }
     if ($proc.ExitCode -ne 0) { return $null }
     return $out
-}
-
-# Make a relative identity file path (ssh -i) absolute, based on the PowerShell location.
-# PowerShell's Set-Location does not change the .NET process directory, which ssh inherits,
-# so a relative path would otherwise be resolved against the directory PowerShell was started in.
-# Paths that ssh expands itself (~, %d and other % tokens) and rooted paths are left as they are.
-function Resolve-IdentityPath([string]$Path) {
-    try {
-        if ($Path.Length -eq 0 -or $Path[0] -eq [char]'~' -or $Path.Contains('%') -or
-            [System.IO.Path]::IsPathRooted($Path)) {
-            return $Path
-        }
-        if ((Get-Location).Provider.Name -ne 'FileSystem') { return $Path }
-        return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
-    } catch {
-        return $Path
-    }
 }
 
 function Find-Application([string]$Name) {
@@ -304,19 +303,10 @@ while ($i -lt $argv.Count) {
             $c = $arg[$j]
             if ($c -ceq [char]'v') { $verboseCount++ }
             if ($SshOptsWithArg.IndexOf($c) -ge 0) {
-                $isIdentity = ($c -ceq [char]'i')
-                if ($j + 1 -ge $arg.Length) {
-                    # No letters remain: the next argument is the option's value
-                    if ($i -lt $argv.Count) {
-                        $value = $argv[$i]
-                        if ($isIdentity) { $value = Resolve-IdentityPath $value }
-                        $preArgs.Add($value)
-                        $i++
-                    }
-                } elseif ($isIdentity) {
-                    # The value is attached, as in -ikey
-                    $preArgs[$preArgs.Count - 1] = $arg.Substring(0, $j + 1) +
-                        (Resolve-IdentityPath $arg.Substring($j + 1))
+                # If no letters remain, the next argument is the option's value
+                if ($j + 1 -ge $arg.Length -and $i -lt $argv.Count) {
+                    $preArgs.Add($argv[$i])
+                    $i++
                 }
                 break
             }

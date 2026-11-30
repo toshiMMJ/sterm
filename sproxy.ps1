@@ -95,12 +95,28 @@ function ConvertTo-NativeArgument([string]$Value) {
     return $sb.ToString()
 }
 
+# The current PowerShell filesystem location, to use as a child process's working directory.
+# Set-Location does not change the .NET process directory that child processes inherit,
+# so without this, relative paths would be resolved against the directory PowerShell was
+# started in. PowerShell does the same when it runs a native command with &.
+function Get-NativeWorkingDirectory {
+    try {
+        $dir = (Get-Location -PSProvider FileSystem).ProviderPath
+        if ($dir -and [System.IO.Directory]::Exists($dir)) { return $dir }
+    } catch {
+        # No usable filesystem location: inherit the process directory
+    }
+    return $null
+}
+
 function New-NativeStartInfo([string]$FilePath, [string[]]$ArgumentList) {
     $quoted = foreach ($a in $ArgumentList) { ConvertTo-NativeArgument $a }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $FilePath
     $psi.Arguments = @($quoted) -join ' '
     $psi.UseShellExecute = $false
+    $cwd = Get-NativeWorkingDirectory
+    if ($cwd) { $psi.WorkingDirectory = $cwd }
     return $psi
 }
 
