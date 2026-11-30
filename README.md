@@ -38,6 +38,8 @@ The instance does not need a public IP or an open inbound port 22.
 install -m 755 sterm sproxy /usr/local/bin/
 ```
 
+On Windows, see [Windows (PowerShell)](#windows-powershell).
+
 ## Usage
 
 ```
@@ -119,6 +121,50 @@ ssh -p 2222 ubuntu@127.0.0.1
 
 The session uses `AWS-StartPortForwardingSession`, so `ssm:StartSession` is also required for `arn:aws:ssm:*:*:document/AWS-StartPortForwardingSession`. The instance still needs a listening service on the remote port (sshd for port 22); that port does not need to be open to the internet.
 
+## Windows (PowerShell)
+
+`sterm.ps1` and `sproxy.ps1` are the PowerShell versions of sterm and sproxy. They take the same arguments and run on Windows PowerShell 5.1 and PowerShell 7.
+In WSL or Git Bash, you can use the bash versions instead.
+
+### Requirements
+
+- The OpenSSH client that comes with Windows (`ssh` must run from PowerShell)
+- AWS CLI v2 and the Session Manager plugin, Windows versions
+
+### Installation
+
+```powershell
+# Allow running local scripts (once)
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+
+# Copy the scripts to a folder, e.g. ~\bin
+New-Item -ItemType Directory -Force "$HOME\bin" | Out-Null
+Copy-Item sterm.ps1, sproxy.ps1 "$HOME\bin\"
+
+# Only if you downloaded them as a ZIP in a browser
+Unblock-File "$HOME\bin\sterm.ps1", "$HOME\bin\sproxy.ps1"
+
+# Add ~\bin to your user PATH (once), then open a new terminal
+[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ";$HOME\bin", 'User')
+```
+
+### Usage
+
+```powershell
+sterm ubuntu@web-server
+sterm -i ~/.ssh/id_rsa ubuntu@web-server
+sterm --profile prod ec2-user@batch-01 uptime
+sterm 'ubuntu@web-*'
+sproxy --local-port 2201 ubuntu@web-server
+```
+
+### Differences from the bash versions
+
+- `scp -S sterm`, `sftp -S sterm` and `rsync -e sterm` do not work, because the Windows tools cannot run a PowerShell script in place of ssh.
+  To copy files, keep `sproxy` running and use `scp -P 2222 ./file.txt ubuntu@127.0.0.1:/tmp/` from another terminal.
+- The ProxyCommand uses the full path of `aws.exe`, because Windows OpenSSH before 7.9 does not search PATH for it.
+- PowerShell parses the arguments first. Quote arguments containing characters it treats specially, such as `;`, `#`, `{ }` or `( )`, as you would when running ssh from PowerShell.
+
 ---
 
 # sterm (日本語)
@@ -160,6 +206,8 @@ EC2 の Name タグからインスタンス ID を引き、SSM のトンネル (
 ```sh
 install -m 755 sterm sproxy /usr/local/bin/
 ```
+
+Windows の場合は [Windows (PowerShell)](#windows-powershell-1) を参照してください。
 
 ## 使い方
 
@@ -241,3 +289,47 @@ ssh -p 2222 ubuntu@127.0.0.1
 `--port` はインスタンス側のポートです (既定は 22)。`--local-port` は手元で待ち受けるポートです (リモートポートが 22 のときは 2222、それ以外は `--port` と同じ)。`user@` は ssh のヒント表示にだけ使います。`i-xxxxxxxx` / `mi-xxxxxxxx` は Name タグを検索しません。`--profile` / `--region` は sterm と同じです。
 
 セッションは `AWS-StartPortForwardingSession` を使うため、`arn:aws:ssm:*:*:document/AWS-StartPortForwardingSession` に対する `ssm:StartSession` も必要です。インスタンス側では指定したポートでサービスが待ち受けている必要があります (22 番なら sshd)。そのポートをインターネットに公開する必要はありません。
+
+## Windows (PowerShell)
+
+`sterm.ps1` と `sproxy.ps1` は sterm / sproxy の PowerShell 版です。引数は bash 版と同じで、Windows PowerShell 5.1 と PowerShell 7 で動作します。
+WSL や Git Bash では、bash 版をそのまま使えます。
+
+### 必要なもの
+
+- Windows に付属の OpenSSH クライアント (PowerShell から `ssh` が実行できること)
+- AWS CLI v2 と Session Manager plugin の Windows 版
+
+### インストール
+
+```powershell
+# ローカルのスクリプトの実行を許可する (初回のみ)
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+
+# スクリプトを任意のフォルダ (例: ~\bin) にコピーする
+New-Item -ItemType Directory -Force "$HOME\bin" | Out-Null
+Copy-Item sterm.ps1, sproxy.ps1 "$HOME\bin\"
+
+# ブラウザから ZIP でダウンロードした場合のみ
+Unblock-File "$HOME\bin\sterm.ps1", "$HOME\bin\sproxy.ps1"
+
+# ~\bin をユーザーの PATH に追加する (初回のみ。実行後にターミナルを開き直す)
+[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ";$HOME\bin", 'User')
+```
+
+### 使い方
+
+```powershell
+sterm ubuntu@web-server
+sterm -i ~/.ssh/id_rsa ubuntu@web-server
+sterm --profile prod ec2-user@batch-01 uptime
+sterm 'ubuntu@web-*'
+sproxy --local-port 2201 ubuntu@web-server
+```
+
+### bash 版との違い
+
+- `scp -S sterm`・`sftp -S sterm`・`rsync -e sterm` は使えません。Windows のこれらのツールは、ssh の代わりに PowerShell スクリプトを起動できないためです。
+  ファイルを転送するときは `sproxy` を起動したままにして、別の端末から `scp -P 2222 ./file.txt ubuntu@127.0.0.1:/tmp/` のように実行してください。
+- ProxyCommand には `aws.exe` のフルパスを使います。Windows の OpenSSH 7.9 より前は、ProxyCommand のコマンドを PATH から探さないためです。
+- 引数は先に PowerShell が解釈します。`;`・`#`・`{ }`・`( )` など PowerShell が特別扱いする文字を含む引数は、PowerShell から ssh を実行するときと同じように引用符で囲んでください。
