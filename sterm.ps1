@@ -30,10 +30,15 @@ $SshOptsWithArg = 'BbcDEeFIiJLlmOoPpQRSWw'
 # Pattern treated as an instance ID (EC2: i-xxxx, hybrid managed instance: mi-xxxx)
 $InstanceIdPattern = '^m?i-[0-9a-f]{8,17}$'
 
-# Environment variables set only for child processes (aws, ssh), from --profile / --region.
-# A .ps1 runs inside the calling PowerShell session, so setting $env:... here would
-# leave the selected profile or region behind in that session after this script exits.
+# Environment variables for child processes (aws, ssh), from --profile / --region.
+# A .ps1 runs inside the calling PowerShell session, so they are not set with $env:... for
+# the whole run: that would leave the selected profile or region behind in the session.
+# New-NativeStartInfo sets them for the child only, and Invoke-NativeAndExit restores them.
 $ChildEnv = @{}
+
+# Pipeline input to this script (as in 'data' | sterm host cat), passed on to ssh
+$ExpectingInput = $MyInvocation.ExpectingInput
+$PipelineInput = $input
 
 function Write-Stderr([string]$Text) {
     [Console]::Error.WriteLine($Text)
@@ -71,7 +76,7 @@ Examples:
 # Quote one argument for a Windows command line so that the child process, which splits
 # its command line with the usual C runtime rules, gets the argument back unchanged.
 # Windows PowerShell 5.1 does not do this for arguments that contain double quotes,
-# so native commands are started through Process.Start with this quoting instead of &.
+# so native commands are never given their arguments directly with & (see Invoke-NativeAndExit).
 function ConvertTo-NativeArgument([string]$Value) {
     if ($Value.Length -gt 0 -and $Value -notmatch '[\s"]') {
         return $Value
@@ -134,11 +139,38 @@ function Get-ChildEnvironmentVariable([string]$Name) {
     return [Environment]::GetEnvironmentVariable($Name)
 }
 
-# Run a native command in this console and exit with its exit code (like exec in bash)
+# Run a native command and exit with its exit code (like exec in bash).
+# The command is run with the call operator (&), so PowerShell connects its streams as it does
+# for ssh run directly: an interactive session keeps the console attached, and output that the
+# caller captures, pipes or redirects, and input piped to this script, go through PowerShell.
+# Windows PowerShell 5.1 does not quote arguments that contain double quotes correctly, so the
+# command line is quoted with ConvertTo-NativeArgument and passed verbatim after --%, through
+# the STERM_NATIVE_ARGS environment variable (expanded only once, so % in arguments is kept).
+# That variable and the $ChildEnv overrides are set in this process only while the command runs.
 function Invoke-NativeAndExit([string]$FilePath, [string[]]$ArgumentList) {
-    $proc = [System.Diagnostics.Process]::Start((New-NativeStartInfo $FilePath $ArgumentList))
-    $proc.WaitForExit()
-    exit $proc.ExitCode
+    $quoted = foreach ($a in $ArgumentList) { ConvertTo-NativeArgument $a }
+    $vars = @{} + $script:ChildEnv
+    $vars['STERM_NATIVE_ARGS'] = @($quoted) -join ' '
+    $saved = @{}
+    foreach ($name in $vars.Keys) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+    # When the caller redirects stderr (2>&1), pass its lines on instead of stopping at the first one
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandUseErrorActionPreference = $false
+    try {
+        foreach ($name in $vars.Keys) { [Environment]::SetEnvironmentVariable($name, $vars[$name]) }
+        if (-not $vars['STERM_NATIVE_ARGS']) {
+            # No arguments: an empty variable would not be expanded after --%
+            if ($script:ExpectingInput) { $script:PipelineInput | & $FilePath } else { & $FilePath }
+        } elseif ($script:ExpectingInput) {
+            $script:PipelineInput | & $FilePath --% %STERM_NATIVE_ARGS%
+        } else {
+            & $FilePath --% %STERM_NATIVE_ARGS%
+        }
+        $code = $LASTEXITCODE
+    } finally {
+        foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+    }
+    exit $code
 }
 
 # Run a native command and return its standard output, or $null if it failed.
@@ -291,16 +323,16 @@ while ($i -lt $argv.Count) {
         exit 0
     } elseif ($arg -ceq '--profile') {
         if ($i -ge $argv.Count) { Exit-WithError '--profile requires a value' }
-        $ChildEnv['AWS_PROFILE'] =$argv[$i]
+        $ChildEnv['AWS_PROFILE'] = $argv[$i]
         $i++
     } elseif ($arg -clike '--profile=*') {
-        $ChildEnv['AWS_PROFILE'] =$arg.Substring($arg.IndexOf('=') + 1)
+        $ChildEnv['AWS_PROFILE'] = $arg.Substring($arg.IndexOf('=') + 1)
     } elseif ($arg -ceq '--region') {
         if ($i -ge $argv.Count) { Exit-WithError '--region requires a value' }
-        $ChildEnv['AWS_REGION'] =$argv[$i]
+        $ChildEnv['AWS_REGION'] = $argv[$i]
         $i++
     } elseif ($arg -clike '--region=*') {
-        $ChildEnv['AWS_REGION'] =$arg.Substring($arg.IndexOf('=') + 1)
+        $ChildEnv['AWS_REGION'] = $arg.Substring($arg.IndexOf('=') + 1)
     } elseif ($arg -ceq '--') {
         $preArgs.Add($arg)
         if ($i -lt $argv.Count) {
